@@ -43,8 +43,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.1 >/dev/null 2>&1; then
-            gh release upload v1.1 dist/Tansiyon-Takip.apk --clobber
+          if gh release view v1.2 >/dev/null 2>&1; then
+            gh release upload v1.2 dist/Tansiyon-Takip.apk --clobber
           else
-            gh release create v1.1 dist/Tansiyon-Takip.apk --target "$GITHUB_SHA" --title "Tansiyon Takip v1.1" --notes "Android APK, tablo ve grafik yerleşimi güncellendi."
+            gh release create v1.2 dist/Tansiyon-Takip.apk --target "$GITHUB_SHA" --title "Tansiyon Takip v1.2" --notes "Android APK, grafik etiketleri doğrudan çizgilerin soluna yerleştirildi."
           fi
