@@ -149,9 +149,6 @@ class MainActivity : Activity() {
         val graphBand=txt("Ölçüm grafiği",15f,Color.WHITE,true).apply { gravity=Gravity.CENTER; background=bg(blue,4) }
         body.addBlock(graphBand,38,8)
         body.addBlock(Plot(data.reversed()),210)
-        val legend=row()
-        listOf("● Büyük" to red,"● Küçük" to blue,"● Nabız" to green).forEach { (s,c)->legend.weight(txt(s,12f,c,true).apply{gravity=Gravity.CENTER}) }
-        body.addBlock(legend)
     }
     private fun remove(r:Reading) {
         AlertDialog.Builder(this).setTitle("Ölçümü sil?").setMessage(dateFmt.format(Date(r.time))+" kaydı kalıcı olarak silinecek.")
@@ -197,20 +194,46 @@ class MainActivity : Activity() {
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c:Canvas) {
             super.onDraw(c)
+            paint.typeface=Typeface.DEFAULT
             if(data.isEmpty()){paint.color=Color.GRAY;paint.textSize=dp(14).toFloat();paint.textAlign=Paint.Align.CENTER;c.drawText("Grafik için ölçüm ekleyin",width/2f,height/2f,paint);return}
-            val left=dp(38).toFloat();val top=dp(12).toFloat();val right=width-dp(12).toFloat();val bottom=height-dp(30).toFloat()
+            val left=dp(75).toFloat();val top=dp(14).toFloat();val right=width-dp(34).toFloat();val bottom=height-dp(30).toFloat()
+            if(right<=left || bottom<=top) return
             val all=data.flatMap{listOf(it.sys,it.dia,it.pulse)}
             val low=max(0, (all.minOrNull()!!/20)*20-20);val high=(all.maxOrNull()!!/20+1)*20
             fun y(v:Int)=bottom-(v-low).toFloat()/(high-low)*(bottom-top)
             val from=data.first().time; val to=data.last().time
-            fun x(i:Int)=if(to==from)(left+right)/2 else left+(right-left)*(data[i].time-from).toDouble().div(to-from).toFloat()
+            fun x(i:Int)=if(to==from)left else left+(right-left)*(data[i].time-from).toDouble().div(to-from).toFloat()
             paint.textSize=dp(10).toFloat();paint.strokeWidth=1f
-            for(i in 0..4){ val n=low+(high-low)*i/4;val yy=y(n);paint.color=Color.LTGRAY;c.drawLine(left,yy,right,yy,paint);paint.color=ink;paint.textAlign=Paint.Align.RIGHT;c.drawText(n.toString(),left-dp(4),yy+dp(3),paint)}
-            val series=listOf(data.map{it.sys} to red,data.map{it.dia} to blue,data.map{it.pulse} to green)
-            series.forEach { (points,color)->paint.color=color;paint.strokeWidth=dp(2).toFloat()
-                points.forEachIndexed { i,v ->if(i>0)c.drawLine(x(i-1),y(points[i-1]),x(i),y(v),paint);c.drawCircle(x(i),y(v),dp(3).toFloat(),paint) }
+            for(i in 0..4) {
+                val n=low+(high-low)*i/4;val yy=y(n)
+                paint.color=Color.LTGRAY;c.drawLine(left,yy,right,yy,paint)
+                paint.color=ink;paint.textAlign=Paint.Align.LEFT;c.drawText(n.toString(),right+dp(4),yy+dp(3),paint)
             }
-            paint.color=ink;paint.textSize=dp(10).toFloat();paint.textAlign=Paint.Align.LEFT;c.drawText(shortFmt.format(Date(from)),left,height-dp(9).toFloat(),paint)
+            val series=listOf(Triple("Büyük",data.map{it.sys},red),Triple("Küçük",data.map{it.dia},blue),Triple("Nabız",data.map{it.pulse},green))
+            // Direct labels at each series' first point; resolve collisions while retaining a short colored leader.
+            val order=series.indices.sortedBy { y(series[it].second.first()) }
+            val labelY=FloatArray(series.size)
+            val gap=dp(17).toFloat()
+            order.forEachIndexed { rank,index ->
+                val ideal=y(series[index].second.first()).coerceIn(top,bottom)
+                labelY[index]=if(rank==0)ideal else max(ideal,labelY[order[rank-1]]+gap)
+            }
+            if(labelY[order.last()]>bottom){
+                labelY[order.last()]=bottom
+                for(rank in order.size-2 downTo 0) labelY[order[rank]]=min(labelY[order[rank]],labelY[order[rank+1]]-gap)
+            }
+            series.forEachIndexed { index,(name,points,color)->
+                paint.color=color;paint.strokeWidth=dp(2).toFloat()
+                points.forEachIndexed { i,v ->if(i>0)c.drawLine(x(i-1),y(points[i-1]),x(i),y(v),paint);c.drawCircle(x(i),y(v),dp(3).toFloat(),paint) }
+                paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=dp(12).toFloat();paint.textAlign=Paint.Align.LEFT
+                val ly=labelY[index]
+                val textX=dp(3).toFloat()
+                c.drawText(name,textX,ly-(paint.ascent()+paint.descent())/2f,paint)
+                val leaderX=min(left-dp(7),textX+paint.measureText(name)+dp(5))
+                c.drawLine(leaderX,ly,left-dp(5),ly,paint)
+                c.drawLine(left-dp(5),ly,left,y(points.first()),paint)
+            }
+            paint.typeface=Typeface.DEFAULT;paint.color=ink;paint.textSize=dp(10).toFloat();paint.textAlign=Paint.Align.LEFT;c.drawText(shortFmt.format(Date(from)),left,height-dp(9).toFloat(),paint)
             if(to!=from){paint.textAlign=Paint.Align.RIGHT;c.drawText(shortFmt.format(Date(to)),right,height-dp(9).toFloat(),paint)}
         }
     }
