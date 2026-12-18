@@ -5,6 +5,10 @@ import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import androidx.core.content.FileProvider
+import java.io.File
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
 import android.os.Bundle
@@ -15,8 +19,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import java.io.OutputStream
 import kotlin.math.*
 
@@ -30,7 +32,6 @@ class MainActivity : Activity() {
     private val readings = mutableListOf<Reading>()
     private var period = 0
     private lateinit var body: LinearLayout
-    private var exportRows = listOf<Reading>()
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr","TR"))
     private val shortFmt = SimpleDateFormat("dd.MM HH:mm", Locale("tr","TR"))
     private val prefs by lazy { getSharedPreferences("readings", MODE_PRIVATE) }
@@ -117,7 +118,7 @@ class MainActivity : Activity() {
             values.weight(card)
         }
         latestGroup.addBlock(values)
-        latestGroup.addBlock(button("+ Ölçüm Ekle",true){ edit(null) })
+        latestGroup.addBlock(button("+ Ölçüm Ekle",true){ edit(null) }.apply { backgroundTintList=null; background=bg(red) })
         val tableGroup=framedGroup()
         body.addBlock(tableGroup,margin=8)
         val choices=Spinner(this)
@@ -165,12 +166,11 @@ class MainActivity : Activity() {
         val graphBand=txt("Ölçüm Grafiği",16f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(187,222,251),4) }
         graphGroup.addBlock(graphBand,38,0)
         graphGroup.addBlock(Plot(data.reversed()),210)
-        val exports=row()
-        exports.weight(exportButton("Excel (.xlsx)"){ export("xlsx") })
-        exports.weight(exportButton("PDF"){ export("pdf") })
-        body.addBlock(exports,margin=12)
+        val shareRow=row().apply { gravity=Gravity.CENTER }
+        shareRow.addView(exportButton("PDF"){ sharePdf() },LinearLayout.LayoutParams(dp(160),dp(44)))
+        body.addBlock(shareRow,margin=12)
         val signature=txt("Muhammed Yusuf OLGUN",12f,Color.rgb(190,190,190)).apply { gravity=Gravity.CENTER }
-        body.addBlock(signature,24,48)
+        body.addBlock(signature,24,0)
     }
     private fun remove(r:Reading) {
         AlertDialog.Builder(this).setTitle("Ölçümü sil?").setMessage(dateFmt.format(Date(r.time))+" kaydı kalıcı olarak silinecek.")
@@ -259,22 +259,41 @@ class MainActivity : Activity() {
             if(to!=from){paint.textAlign=Paint.Align.RIGHT;c.drawText(shortFmt.format(Date(to)),right,height-dp(9).toFloat(),paint)}
         }
     }
-    private fun export(kind:String) {
-        exportRows=filtered()
-        if(exportRows.isEmpty()){Toast.makeText(this,"Dışa aktarılacak ölçüm yok.",Toast.LENGTH_SHORT).show();return}
-        val mime=if(kind=="pdf")"application/pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE);type=mime;putExtra(Intent.EXTRA_TITLE,"Tansiyon-Takip."+kind) },if(kind=="pdf")101 else 102)
-    }
-    @Deprecated("Activity result API")
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
-        super.onActivityResult(requestCode,resultCode,data)
-        if(resultCode!=RESULT_OK || requestCode !in listOf(101,102)) return
-        val uri=data?.data ?:return
+    private fun sharePdf() {
+        val rows=filtered()
+        if(rows.isEmpty()){
+            Toast.makeText(this,"Paylaşılacak ölçüm yok.",Toast.LENGTH_SHORT).show()
+            return
+        }
         runCatching {
-            val rows=exportRows.ifEmpty{filtered()}
-            contentResolver.openOutputStream(uri,"w")!!.use { if(requestCode==101) pdf(it,rows) else xlsx(it,rows) }
-        }.onSuccess{Toast.makeText(this,"Rapor kaydedildi.",Toast.LENGTH_SHORT).show()}
-          .onFailure{Toast.makeText(this,"Rapor kaydedilemedi.",Toast.LENGTH_LONG).show()}
+            val folder=File(cacheDir,"pdf_reports").apply { mkdirs() }
+            val expiry=System.currentTimeMillis()-24L*60*60*1000
+            folder.listFiles()?.filter { it.lastModified()<expiry }?.forEach { it.deleteRecursively() }
+            val session=File(folder,UUID.randomUUID().toString()).apply { mkdirs() }
+            val file=File(session,"Tansiyon-Takip.pdf")
+            file.outputStream().use { pdf(it,rows) }
+            val uri=FileProvider.getUriForFile(this,packageName+".files",file)
+            fun shareIntent(target:String?=null)=Intent(Intent.ACTION_SEND).apply {
+                type="application/pdf"
+                putExtra(Intent.EXTRA_STREAM,uri)
+                clipData=ClipData.newRawUri("Tansiyon-Takip.pdf",uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if(target!=null) setPackage(target)
+            }
+            // Opening WhatsApp lets the user select and confirm the recipient; no automatic send.
+            try {
+                startActivity(shareIntent("com.whatsapp"))
+            } catch (_:ActivityNotFoundException) {
+                try {
+                    startActivity(shareIntent("com.whatsapp.w4b"))
+                } catch (_:ActivityNotFoundException) {
+                    Toast.makeText(this,"WhatsApp bulunamadı. Başka bir uygulama seçin.",Toast.LENGTH_LONG).show()
+                    startActivity(Intent.createChooser(shareIntent(),"PDF paylaş"))
+                }
+            }
+        }.onFailure {
+            Toast.makeText(this,"PDF oluşturulamadı veya paylaşılamadı.",Toast.LENGTH_LONG).show()
+        }
     }
     private fun pdf(out:OutputStream,data:List<Reading>) {
         val doc=PdfDocument()
@@ -299,26 +318,5 @@ class MainActivity : Activity() {
             }
             doc.writeTo(out)
         } finally {doc.close()}
-    }
-    private fun xlsx(out:OutputStream,data:List<Reading>) {
-        ZipOutputStream(out).use { zip->
-            fun add(name:String,xml:String){zip.putNextEntry(ZipEntry(name));zip.write(xml.toByteArray(Charsets.UTF_8));zip.closeEntry()}
-            val header="<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-            val rel="http://schemas.openxmlformats.org/package/2006/relationships"
-            val office="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-            val ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-            add("[Content_Types].xml",header+"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>")
-            add("_rels/.rels",header+"<Relationships xmlns=\"$rel\"><Relationship Id=\"rId1\" Type=\"$office/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
-            add("xl/workbook.xml",header+"<workbook xmlns=\"$ns\" xmlns:r=\"$office\"><sheets><sheet name=\"Ölçümler\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")
-            add("xl/_rels/workbook.xml.rels",header+"<Relationships xmlns=\"$rel\"><Relationship Id=\"rId1\" Type=\"$office/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")
-            val sheet=StringBuilder(header+"<worksheet xmlns=\"$ns\"><cols><col min=\"1\" max=\"1\" width=\"24\" customWidth=\"1\"/><col min=\"2\" max=\"4\" width=\"20\" customWidth=\"1\"/></cols><sheetData>")
-            fun row(i:Int,values:List<String>,numeric:Boolean){sheet.append("<row r=\"$i\">");values.forEachIndexed{j,v->
-                val ref=('A'+j).toString()+i
-                if(numeric && j>0)sheet.append("<c r=\"$ref\"><v>$v</v></c>") else sheet.append("<c r=\"$ref\" t=\"inlineStr\"><is><t>$v</t></is></c>")
-            };sheet.append("</row>")}
-            row(1,listOf("Tarih / Saat","Büyük (mmHg)","Küçük (mmHg)","Nabız (atım/dk)"),false)
-            data.forEachIndexed{i,r->row(i+2,listOf(dateFmt.format(Date(r.time)),r.sys.toString(),r.dia.toString(),r.pulse.toString()),true)}
-            add("xl/worksheets/sheet1.xml",sheet.append("</sheetData></worksheet>").toString())
-        }
     }
 }
