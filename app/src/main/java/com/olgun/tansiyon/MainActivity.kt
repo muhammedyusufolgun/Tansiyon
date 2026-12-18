@@ -55,6 +55,16 @@ class MainActivity : Activity() {
     }
     private fun dp(v:Int)=(v*resources.displayMetrics.density).roundToInt()
     private fun bg(c:Int,r:Int=10)=GradientDrawable().apply { setColor(c); cornerRadius=dp(r).toFloat() }
+    private fun framed(c:Int=Color.WHITE,r:Int=6)=bg(c,r).apply { setStroke(dp(1).coerceAtLeast(1),Color.BLACK) }
+    private fun framedGroup()=column().apply {
+        background=framed()
+        setPadding(dp(7),dp(4),dp(7),dp(7))
+    }
+    private fun exportButton(s:String,click:()->Unit)=button(s,click=click).apply {
+        backgroundTintList=null
+        background=framed(Color.rgb(255,249,196))
+        setTextColor(Color.BLACK)
+    }
     private fun txt(s:String, size:Float=14f, color:Int=ink, bold:Boolean=false)=TextView(this).apply {
         text=s; textSize=size; setTextColor(color); if(bold) setTypeface(null,Typeface.BOLD)
         gravity=Gravity.CENTER_VERTICAL
@@ -96,8 +106,10 @@ class MainActivity : Activity() {
         root.addBlock(signature,24,2)
         setContentView(root)
         root.requestApplyInsets()
+        val latestGroup=framedGroup()
+        body.addBlock(latestGroup)
         val last=readings.maxByOrNull { it.time }
-        body.addBlock(txt(last?.let { "Son ölçüm • "+dateFmt.format(Date(it.time)) } ?: "Henüz ölçüm yok",13f,Color.DKGRAY))
+        latestGroup.addBlock(txt(last?.let { "Son ölçüm • "+dateFmt.format(Date(it.time)) } ?: "Henüz ölçüm yok",13f,Color.DKGRAY))
         val values=row()
         listOf(Triple("Büyük",last?.sys,red),Triple("Küçük",last?.dia,blue),Triple("Nabız",last?.pulse,green)).forEach { (name,value,color) ->
             val card=column().apply { background=bg(pale); setPadding(dp(4),dp(8),dp(4),dp(8)); gravity=Gravity.CENTER }
@@ -106,8 +118,10 @@ class MainActivity : Activity() {
             card.addView(txt(if(name=="Nabız") "atım/dk" else "mmHg",11f).apply { gravity=Gravity.CENTER })
             values.weight(card)
         }
-        body.addBlock(values)
-        body.addBlock(button("+ Ölçüm Ekle",true){ edit(null) })
+        latestGroup.addBlock(values)
+        latestGroup.addBlock(button("+ Ölçüm Ekle",true){ edit(null) })
+        val tableGroup=framedGroup()
+        body.addBlock(tableGroup,margin=8)
         val choices=Spinner(this)
         choices.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Tümü","Bugün","Son 7 gün","Son 1 ay"))
         choices.setSelection(period)
@@ -115,15 +129,15 @@ class MainActivity : Activity() {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
             override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { if(period!=position){ period=position; render() } }
         }
-        body.addBlock(choices,42)
+        tableGroup.addBlock(choices,42)
         val data=filtered()
-        body.addBlock(txt("Ölçüm tablosu • "+data.size+" kayıt",17f,blue,true))
-        val tableHead=row().apply { background=bg(blue,4) }
+        tableGroup.addBlock(txt("Ölçüm tablosu • "+data.size+" kayıt",16f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(200,230,201),4) },38)
+        val tableHead=row().apply { background=bg(Color.rgb(220,237,200),4) }
         listOf("Tarih / Saat","Büyük","Küçük","Nabız").forEachIndexed { i,s ->
-            tableHead.addView(txt(s,12f,Color.WHITE,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(38),if(i==0) 2f else 1f))
+            tableHead.addView(txt(s,12f,ink,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(38),if(i==0) 2f else 1f))
         }
-        body.addBlock(tableHead)
-        if(data.isEmpty()) body.addBlock(txt("Henüz bu dönem için kayıt yok. Ölçüm Ekle ile başlayın.",14f,Color.DKGRAY))
+        tableGroup.addBlock(tableHead)
+        if(data.isEmpty()) tableGroup.addBlock(txt("Henüz bu dönem için kayıt yok. Ölçüm Ekle ile başlayın.",14f,Color.DKGRAY))
         data.forEachIndexed { i,r ->
             val line=row().apply {
                 setBackgroundColor(if(i%2==0) pale else Color.WHITE)
@@ -133,20 +147,20 @@ class MainActivity : Activity() {
             listOf(shortFmt.format(Date(r.time)),r.sys.toString(),r.dia.toString(),r.pulse.toString()).forEachIndexed { j,s ->
                 line.addView(txt(s,13f,listOf(ink,red,blue,green)[j],j!=0).apply { gravity=Gravity.CENTER },LinearLayout.LayoutParams(0,dp(46),if(j==0) 2f else 1f))
             }
-            body.addBlock(line,46,1)
+            tableGroup.addBlock(line,46,1)
         }
         val averages=row().apply { background=bg(Color.rgb(226,232,240),4) }
         fun average(points:List<Int>)=if(points.isEmpty()) "—" else String.format(Locale("tr","TR"),"%.1f",points.average())
         listOf("Ortalama",average(data.map{it.sys}),average(data.map{it.dia}),average(data.map{it.pulse})).forEachIndexed { j,s ->
             averages.addView(txt(s,13f,listOf(ink,red,blue,green)[j],true).apply { gravity=Gravity.CENTER },LinearLayout.LayoutParams(0,dp(38),if(j==0) 2f else 1f))
         }
-        body.addBlock(averages,38,1)
-        body.addBlock(txt("Düzenlemek veya silmek için ölçüme dokunun.",12f,Color.DKGRAY).apply { gravity=Gravity.CENTER })
+        tableGroup.addBlock(averages,38,1)
+        tableGroup.addBlock(txt("Düzenlemek veya silmek için ölçüme dokunun.",12f,Color.DKGRAY).apply { gravity=Gravity.CENTER })
         val exports=row()
-        exports.weight(button("Excel (.xlsx)"){ export("xlsx") })
-        exports.weight(button("PDF"){ export("pdf") })
+        exports.weight(exportButton("Excel (.xlsx)"){ export("xlsx") })
+        exports.weight(exportButton("PDF"){ export("pdf") })
         body.addBlock(exports)
-        val graphBand=txt("Ölçüm grafiği",15f,Color.WHITE,true).apply { gravity=Gravity.CENTER; background=bg(blue,4) }
+        val graphBand=txt("Ölçüm grafiği",15f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(187,222,251),4) }
         body.addBlock(graphBand,38,8)
         body.addBlock(Plot(data.reversed()),210)
     }
