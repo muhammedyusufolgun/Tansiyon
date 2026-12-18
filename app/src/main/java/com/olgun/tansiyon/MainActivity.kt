@@ -108,7 +108,6 @@ class MainActivity : Activity() {
         }
         body.addBlock(values)
         body.addBlock(button("+ Ölçüm Ekle",true){ edit(null) })
-        body.addBlock(txt("Ölçüm grafiği",17f,blue,true))
         val choices=Spinner(this)
         choices.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Tümü","Bugün","Son 7 gün","Son 1 ay"))
         choices.setSelection(period)
@@ -118,21 +117,9 @@ class MainActivity : Activity() {
         }
         body.addBlock(choices,42)
         val data=filtered()
-        body.addBlock(Plot(data.reversed()),210)
-        val legend=row()
-        listOf("● Büyük" to red,"● Küçük" to blue,"● Nabız" to green).forEach { (s,c)->legend.weight(txt(s,12f,c,true).apply{gravity=Gravity.CENTER}) }
-        body.addBlock(legend)
-        if(data.isNotEmpty()) {
-            fun stats(name:String, points:List<Int>)=name+": "+String.format(Locale("tr","TR"),"%.1f",points.average())+" / "+points.minOrNull()+" / "+points.maxOrNull()
-            body.addBlock(txt("Ortalama / En düşük / En yüksek\n"+stats("Büyük",data.map{it.sys})+"\n"+stats("Küçük",data.map{it.dia})+"\n"+stats("Nabız",data.map{it.pulse}),13f))
-        }
         body.addBlock(txt("Ölçüm tablosu • "+data.size+" kayıt",17f,blue,true))
-        val exports=row()
-        exports.weight(button("Excel (.xlsx)"){ export("xlsx") })
-        exports.weight(button("PDF"){ export("pdf") })
-        body.addBlock(exports)
         val tableHead=row().apply { background=bg(blue,4) }
-        listOf("Tarih / Saat","SYS","DIA","Nabız").forEachIndexed { i,s ->
+        listOf("Tarih / Saat","Büyük","Küçük","Nabız").forEachIndexed { i,s ->
             tableHead.addView(txt(s,12f,Color.WHITE,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(38),if(i==0) 2f else 1f))
         }
         body.addBlock(tableHead)
@@ -148,8 +135,23 @@ class MainActivity : Activity() {
             }
             body.addBlock(line,46,1)
         }
-        if(data.isNotEmpty()) body.addBlock(txt("Düzenlemek veya silmek için ölçüme dokunun.",12f,Color.DKGRAY))
-        body.addBlock(txt("Harici cihazdan alınan ölçümleri kaydeder; teşhis veya tedavi aracı değildir.",12f,Color.DKGRAY))
+        val averages=row().apply { background=bg(Color.rgb(226,232,240),4) }
+        fun average(points:List<Int>)=if(points.isEmpty()) "—" else String.format(Locale("tr","TR"),"%.1f",points.average())
+        listOf("Ortalama",average(data.map{it.sys}),average(data.map{it.dia}),average(data.map{it.pulse})).forEachIndexed { j,s ->
+            averages.addView(txt(s,13f,listOf(ink,red,blue,green)[j],true).apply { gravity=Gravity.CENTER },LinearLayout.LayoutParams(0,dp(38),if(j==0) 2f else 1f))
+        }
+        body.addBlock(averages,38,1)
+        body.addBlock(txt("Düzenlemek veya silmek için ölçüme dokunun.",12f,Color.DKGRAY).apply { gravity=Gravity.CENTER })
+        val exports=row()
+        exports.weight(button("Excel (.xlsx)"){ export("xlsx") })
+        exports.weight(button("PDF"){ export("pdf") })
+        body.addBlock(exports)
+        val graphBand=txt("Ölçüm grafiği",15f,Color.WHITE,true).apply { gravity=Gravity.CENTER; background=bg(blue,4) }
+        body.addBlock(graphBand,38,8)
+        body.addBlock(Plot(data.reversed()),210)
+        val legend=row()
+        listOf("● Büyük" to red,"● Küçük" to blue,"● Nabız" to green).forEach { (s,c)->legend.weight(txt(s,12f,c,true).apply{gravity=Gravity.CENTER}) }
+        body.addBlock(legend)
     }
     private fun remove(r:Reading) {
         AlertDialog.Builder(this).setTitle("Ölçümü sil?").setMessage(dateFmt.format(Date(r.time))+" kaydı kalıcı olarak silinecek.")
