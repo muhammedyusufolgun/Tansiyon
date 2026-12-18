@@ -216,48 +216,51 @@ class MainActivity : Activity() {
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c:Canvas) {
             super.onDraw(c)
-            paint.typeface=Typeface.DEFAULT
-            if(data.isEmpty()){paint.color=Color.GRAY;paint.textSize=dp(14).toFloat();paint.textAlign=Paint.Align.CENTER;c.drawText("Grafik için ölçüm ekleyin",width/2f,height/2f,paint);return}
-            val left=dp(75).toFloat();val top=dp(14).toFloat();val right=width-dp(34).toFloat();val bottom=height-dp(30).toFloat()
-            if(right<=left || bottom<=top) return
-            val all=data.flatMap{listOf(it.sys,it.dia,it.pulse)}
-            val low=max(0, (all.minOrNull()!!/20)*20-20);val high=(all.maxOrNull()!!/20+1)*20
-            fun y(v:Int)=bottom-(v-low).toFloat()/(high-low)*(bottom-top)
-            val from=data.first().time; val to=data.last().time
-            fun x(i:Int)=if(to==from)left else left+(right-left)*(data[i].time-from).toDouble().div(to-from).toFloat()
-            paint.textSize=dp(10).toFloat();paint.strokeWidth=1f
-            for(i in 0..4) {
-                val n=low+(high-low)*i/4;val yy=y(n)
-                paint.color=Color.LTGRAY;c.drawLine(left,yy,right,yy,paint)
-                paint.color=ink;paint.textAlign=Paint.Align.LEFT;c.drawText(n.toString(),right+dp(4),yy+dp(3),paint)
-            }
-            val series=listOf(Triple("Büyük",data.map{it.sys},red),Triple("Küçük",data.map{it.dia},blue),Triple("Nabız",data.map{it.pulse},green))
-            // Direct labels at each series' first point; resolve collisions while retaining a short colored leader.
-            val order=series.indices.sortedBy { y(series[it].second.first()) }
-            val labelY=FloatArray(series.size)
-            val gap=dp(17).toFloat()
-            order.forEachIndexed { rank,index ->
-                val ideal=y(series[index].second.first()).coerceIn(top,bottom)
-                labelY[index]=if(rank==0)ideal else max(ideal,labelY[order[rank-1]]+gap)
-            }
-            if(labelY[order.last()]>bottom){
-                labelY[order.last()]=bottom
-                for(rank in order.size-2 downTo 0) labelY[order[rank]]=min(labelY[order[rank]],labelY[order[rank+1]]-gap)
-            }
-            series.forEachIndexed { index,(name,points,color)->
-                paint.color=color;paint.strokeWidth=dp(2).toFloat()
-                points.forEachIndexed { i,v ->if(i>0)c.drawLine(x(i-1),y(points[i-1]),x(i),y(v),paint);c.drawCircle(x(i),y(v),dp(3).toFloat(),paint) }
-                paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=dp(12).toFloat();paint.textAlign=Paint.Align.LEFT
-                val ly=labelY[index]
-                val textX=dp(3).toFloat()
-                c.drawText(name,textX,ly-(paint.ascent()+paint.descent())/2f,paint)
-                val leaderX=min(left-dp(7),textX+paint.measureText(name)+dp(5))
-                c.drawLine(leaderX,ly,left-dp(5),ly,paint)
-                c.drawLine(left-dp(5),ly,left,y(points.first()),paint)
-            }
-            paint.typeface=Typeface.DEFAULT;paint.color=ink;paint.textSize=dp(10).toFloat();paint.textAlign=Paint.Align.LEFT;c.drawText(shortFmt.format(Date(from)),left,height-dp(9).toFloat(),paint)
-            if(to!=from){paint.textAlign=Paint.Align.RIGHT;c.drawText(shortFmt.format(Date(to)),right,height-dp(9).toFloat(),paint)}
+            drawPlot(c,data,width,height,paint,::dp)
         }
+    }
+    private fun drawPlot(c:Canvas,data:List<Reading>,width:Int,height:Int,paint:Paint,metric:(Int)->Int) {
+        paint.typeface=Typeface.DEFAULT
+        if(data.isEmpty()){paint.color=Color.GRAY;paint.textSize=metric(14).toFloat();paint.textAlign=Paint.Align.CENTER;c.drawText("Grafik için ölçüm ekleyin",width/2f,height/2f,paint);return}
+        val left=metric(75).toFloat();val top=metric(14).toFloat();val right=width-metric(34).toFloat();val bottom=height-metric(30).toFloat()
+        if(right<=left || bottom<=top) return
+        val all=data.flatMap{listOf(it.sys,it.dia,it.pulse)}
+        val low=max(0, (all.minOrNull()!!/20)*20-20);val high=(all.maxOrNull()!!/20+1)*20
+        fun y(v:Int)=bottom-(v-low).toFloat()/(high-low)*(bottom-top)
+        val from=data.first().time; val to=data.last().time
+        fun x(i:Int)=if(to==from)left else left+(right-left)*(data[i].time-from).toDouble().div(to-from).toFloat()
+        paint.textSize=metric(10).toFloat();paint.strokeWidth=1f
+        for(i in 0..4) {
+            val n=low+(high-low)*i/4;val yy=y(n)
+            paint.color=Color.LTGRAY;c.drawLine(left,yy,right,yy,paint)
+            paint.color=ink;paint.textAlign=Paint.Align.LEFT;c.drawText(n.toString(),right+metric(4),yy+metric(3),paint)
+        }
+        val series=listOf(Triple("Büyük",data.map{it.sys},red),Triple("Küçük",data.map{it.dia},blue),Triple("Nabız",data.map{it.pulse},green))
+        // Direct labels at each series' first point; resolve collisions while retaining a short colored leader.
+        val order=series.indices.sortedBy { y(series[it].second.first()) }
+        val labelY=FloatArray(series.size)
+        val gap=metric(17).toFloat()
+        order.forEachIndexed { rank,index ->
+            val ideal=y(series[index].second.first()).coerceIn(top,bottom)
+            labelY[index]=if(rank==0)ideal else max(ideal,labelY[order[rank-1]]+gap)
+        }
+        if(labelY[order.last()]>bottom){
+            labelY[order.last()]=bottom
+            for(rank in order.size-2 downTo 0) labelY[order[rank]]=min(labelY[order[rank]],labelY[order[rank+1]]-gap)
+        }
+        series.forEachIndexed { index,(name,points,color)->
+            paint.color=color;paint.strokeWidth=metric(2).toFloat()
+            points.forEachIndexed { i,v ->if(i>0)c.drawLine(x(i-1),y(points[i-1]),x(i),y(v),paint);c.drawCircle(x(i),y(v),metric(3).toFloat(),paint) }
+            paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=metric(12).toFloat();paint.textAlign=Paint.Align.LEFT
+            val ly=labelY[index]
+            val textX=metric(3).toFloat()
+            c.drawText(name,textX,ly-(paint.ascent()+paint.descent())/2f,paint)
+            val leaderX=min(left-metric(7),textX+paint.measureText(name)+metric(5))
+            c.drawLine(leaderX,ly,left-metric(5),ly,paint)
+            c.drawLine(left-metric(5),ly,left,y(points.first()),paint)
+        }
+        paint.typeface=Typeface.DEFAULT;paint.color=ink;paint.textSize=metric(10).toFloat();paint.textAlign=Paint.Align.LEFT;c.drawText(shortFmt.format(Date(from)),left,height-metric(9).toFloat(),paint)
+        if(to!=from){paint.textAlign=Paint.Align.RIGHT;c.drawText(shortFmt.format(Date(to)),right,height-metric(9).toFloat(),paint)}
     }
     private fun sharePdf() {
         val rows=filtered()
@@ -297,24 +300,89 @@ class MainActivity : Activity() {
     }
     private fun pdf(out:OutputStream,data:List<Reading>) {
         val doc=PdfDocument()
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        val left=36f; val right=559f
+        val rowHeight=22f
+        val gap=2*rowHeight
+        val chartHeight=260f
+        val contentBottom=775f
+        var pageNumber=0
+        fun text(c:Canvas,label:String,x:Float,y:Float,size:Float=12f,color:Int=ink,bold:Boolean=false,align:Paint.Align=Paint.Align.LEFT) {
+            paint.style=Paint.Style.FILL;paint.color=color;paint.textSize=size
+            paint.typeface=if(bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paint.textAlign=align;c.drawText(label,x,y,paint)
+        }
+        fun bar(c:Canvas,label:String,top:Float) {
+            paint.style=Paint.Style.FILL;paint.color=Color.rgb(187,222,251)
+            c.drawRect(left,top,right,top+30f,paint)
+            text(c,label,(left+right)/2,top+20f,15f,ink,true,Paint.Align.CENTER)
+        }
+        fun newPage():PdfDocument.Page {
+            val page=doc.startPage(PdfDocument.PageInfo.Builder(595,842,++pageNumber).create())
+            val c=page.canvas
+            paint.style=Paint.Style.FILL;paint.color=Color.BLACK;c.drawRect(left,35f,right,75f,paint)
+            text(c,"Tansiyon Takip",(left+right)/2,61f,21f,Color.WHITE,true,Paint.Align.CENTER)
+            return page
+        }
+        fun finish(page:PdfDocument.Page) {
+            val c=page.canvas
+            text(c,"Muhammed Yusuf OLGUN",(left+right)/2,796f,10f,Color.DKGRAY,false,Paint.Align.CENTER)
+            text(c,"Kişisel ölçüm kaydı; tıbbi teşhis değildir.",left,814f,9f,Color.DKGRAY)
+            text(c,pageNumber.toString(),right,814f,9f,Color.DKGRAY,false,Paint.Align.RIGHT)
+            doc.finishPage(page)
+        }
+        fun chart(c:Canvas,top:Float) {
+            bar(c,"Ölçüm Grafiği",top)
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=0.8f;paint.color=Color.BLACK
+            c.drawRect(left,top,right,top+chartHeight,paint);paint.style=Paint.Style.FILL
+            c.save()
+            c.translate(left+6f,top+35f)
+            drawPlot(c,data.sortedBy{it.time},(right-left-12f).toInt(),218,Paint(Paint.ANTI_ALIAS_FLAG)){it}
+            c.restore()
+        }
+        val col=floatArrayOf(44f,278f,389f,504f)
+        fun cells(c:Canvas,values:List<String>,baseline:Float,bold:Boolean=false,colors:List<Int> = List(4){ink}) {
+            values.forEachIndexed { i,v ->
+                text(c,v,col[i],baseline,11f,colors[i],bold,if(i==0) Paint.Align.LEFT else Paint.Align.CENTER)
+            }
+        }
         try {
-            data.chunked(30).forEachIndexed { page,rows->
-                val p=doc.startPage(PdfDocument.PageInfo.Builder(595,842,page+1).create())
-                val c=p.canvas;val paint=Paint(Paint.ANTI_ALIAS_FLAG)
-                paint.color=blue;paint.textSize=23f;paint.typeface=Typeface.DEFAULT_BOLD;c.drawText("Tansiyon Takip",35f,48f,paint)
-                paint.color=ink;paint.textSize=12f;paint.typeface=Typeface.DEFAULT
-                c.drawText("Ölçüm raporu • Toplam "+data.size+" kayıt",35f,73f,paint)
-                val pos=floatArrayOf(35f,240f,350f,460f)
-                paint.color=blue;paint.typeface=Typeface.DEFAULT_BOLD
-                listOf("Tarih / Saat","Büyük (mmHg)","Küçük (mmHg)","Nabız (atım/dk)").forEachIndexed{i,v->c.drawText(v,pos[i],102f,paint)}
-                paint.typeface=Typeface.DEFAULT
+            val chunks=data.chunked(27)
+            chunks.forEachIndexed { index,rows ->
+                val last=index==chunks.lastIndex
+                val page=newPage()
+                val c=page.canvas
+                bar(c,"Ölçüm Tablosu",88f)
+                paint.style=Paint.Style.FILL;paint.color=Color.rgb(219,234,254)
+                c.drawRect(left,118f,right,145f,paint)
+                cells(c,listOf("Tarih / Saat","Büyük (mmHg)","Küçük (mmHg)","Nabız (atım/dk)"),136f,true)
+                var y=145f
+                val colors=listOf(ink,red,blue,green)
                 rows.forEachIndexed { i,r->
-                    val yy=124f+i*21
-                    if(i%2==0){paint.color=pale;c.drawRect(30f,yy-15,565f,yy+5,paint)}
-                    paint.color=ink;listOf(dateFmt.format(Date(r.time)),r.sys.toString(),r.dia.toString(),r.pulse.toString()).forEachIndexed{j,v->c.drawText(v,pos[j],yy,paint)}
+                    paint.color=if(i%2==0)pale else Color.WHITE
+                    c.drawRect(left,y,right,y+rowHeight,paint)
+                    cells(c,listOf(dateFmt.format(Date(r.time)),r.sys.toString(),r.dia.toString(),r.pulse.toString()),y+15f,false,colors)
+                    y+=rowHeight
                 }
-                paint.color=ink;paint.textSize=10f;c.drawText("Muhammed Yusuf OLGUN • "+(page+1),35f,797f,paint)
-                c.drawText("Kişisel ölçüm kaydı; tıbbi teşhis değildir.",35f,814f,paint);doc.finishPage(p)
+                if(last){
+                    fun average(values:List<Int>)=String.format(Locale("tr","TR"),"%.1f",values.average())
+                    paint.color=Color.rgb(226,232,240);c.drawRect(left,y,right,y+rowHeight,paint)
+                    cells(c,listOf("Ortalama",average(data.map{it.sys}),average(data.map{it.dia}),average(data.map{it.pulse})),y+15f,true,colors)
+                    y+=rowHeight
+                }
+                paint.style=Paint.Style.STROKE;paint.strokeWidth=0.8f;paint.color=Color.BLACK
+                c.drawRect(left,88f,right,y,paint);paint.style=Paint.Style.FILL
+                if(last && y+gap+chartHeight<=contentBottom) {
+                    chart(c,y+gap)
+                    finish(page)
+                } else {
+                    finish(page)
+                    if(last) {
+                        val chartPage=newPage()
+                        chart(chartPage.canvas,88f+gap)
+                        finish(chartPage)
+                    }
+                }
             }
             doc.writeTo(out)
         } finally {doc.close()}
