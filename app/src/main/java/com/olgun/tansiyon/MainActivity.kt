@@ -62,7 +62,7 @@ class MainActivity : Activity() {
     }
     private fun exportButton(s:String,click:()->Unit)=button(s,click=click).apply {
         backgroundTintList=null
-        background=framed(Color.rgb(255,249,196))
+        background=framed(Color.rgb(200,230,201))
         setTextColor(Color.BLACK)
     }
     private fun txt(s:String, size:Float=14f, color:Int=ink, bold:Boolean=false)=TextView(this).apply {
@@ -97,13 +97,11 @@ class MainActivity : Activity() {
             v.setPadding(dp(12)+i.systemWindowInsetLeft,dp(8)+i.systemWindowInsetTop,dp(12)+i.systemWindowInsetRight,dp(6)+i.systemWindowInsetBottom)
             i
         }
-        val header=txt("Tansiyon Takip",22f,Color.WHITE,true).apply { gravity=Gravity.CENTER; background=bg(blue) }
+        val header=txt("Tansiyon Takip",22f,Color.WHITE,true).apply { gravity=Gravity.CENTER; background=bg(Color.BLACK) }
         root.addBlock(header,52,0)
         val scroll=ScrollView(this).apply { isFillViewport=false }
         body=column().apply { setPadding(0,dp(6),0,dp(8)) }
         scroll.addView(body); root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val signature=txt("Muhammed Yusuf OLGUN",12f,Color.DKGRAY).apply { gravity=Gravity.CENTER }
-        root.addBlock(signature,24,2)
         setContentView(root)
         root.requestApplyInsets()
         val latestGroup=framedGroup()
@@ -129,10 +127,9 @@ class MainActivity : Activity() {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
             override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { if(period!=position){ period=position; render() } }
         }
-        tableGroup.addBlock(choices,42)
         val data=filtered()
-        tableGroup.addBlock(txt("Ölçüm tablosu • "+data.size+" kayıt",16f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(200,230,201),4) },38)
-        val tableHead=row().apply { background=bg(Color.rgb(220,237,200),4) }
+        tableGroup.addBlock(txt("Ölçüm Tablosu",16f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(187,222,251),4) },38)
+        val tableHead=row().apply { background=bg(Color.rgb(219,234,254),4) }
         listOf("Tarih / Saat","Büyük","Küçük","Nabız").forEachIndexed { i,s ->
             tableHead.addView(txt(s,12f,ink,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(38),if(i==0) 2f else 1f))
         }
@@ -155,14 +152,25 @@ class MainActivity : Activity() {
             averages.addView(txt(s,13f,listOf(ink,red,blue,green)[j],true).apply { gravity=Gravity.CENTER },LinearLayout.LayoutParams(0,dp(38),if(j==0) 2f else 1f))
         }
         tableGroup.addBlock(averages,38,1)
-        tableGroup.addBlock(txt("Düzenlemek veya silmek için ölçüme dokunun.",12f,Color.DKGRAY).apply { gravity=Gravity.CENTER })
+        val tableFooter=row()
+        val editHint=txt("Düzenlemek veya silmek için ölçüme dokunun.",12f,Color.DKGRAY).apply {
+            gravity=Gravity.START or Gravity.CENTER_VERTICAL
+        }
+        tableFooter.addView(editHint,LinearLayout.LayoutParams(0,-1,1f).apply { marginEnd=dp(4) })
+        choices.gravity=Gravity.END or Gravity.CENTER_VERTICAL
+        tableFooter.addView(choices,LinearLayout.LayoutParams(dp(112),-1))
+        tableGroup.addBlock(tableFooter,48,2)
+        val graphGroup=framedGroup()
+        body.addBlock(graphGroup,margin=12)
+        val graphBand=txt("Ölçüm Grafiği",16f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(187,222,251),4) }
+        graphGroup.addBlock(graphBand,38,0)
+        graphGroup.addBlock(Plot(data.reversed()),210)
         val exports=row()
         exports.weight(exportButton("Excel (.xlsx)"){ export("xlsx") })
         exports.weight(exportButton("PDF"){ export("pdf") })
-        body.addBlock(exports)
-        val graphBand=txt("Ölçüm grafiği",15f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(187,222,251),4) }
-        body.addBlock(graphBand,38,8)
-        body.addBlock(Plot(data.reversed()),210)
+        body.addBlock(exports,margin=12)
+        val signature=txt("Muhammed Yusuf OLGUN",12f,Color.rgb(190,190,190)).apply { gravity=Gravity.CENTER }
+        body.addBlock(signature,24,48)
     }
     private fun remove(r:Reading) {
         AlertDialog.Builder(this).setTitle("Ölçümü sil?").setMessage(dateFmt.format(Date(r.time))+" kaydı kalıcı olarak silinecek.")
