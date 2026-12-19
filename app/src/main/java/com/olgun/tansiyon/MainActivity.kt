@@ -217,11 +217,20 @@ class MainActivity : Activity() {
         graphGroup.addBlock(graphBand,38,0)
         graphGroup.addBlock(Plot(data.reversed(),false),210)
         graphBand.setOnTouchListener(GraphTapListener { openGraph() })
+        root.addBlock(shareFooter(false),margin=4)
+    }
+    private fun shareFooter(compact:Boolean):LinearLayout {
+        val footer=column().apply { setBackgroundColor(Color.WHITE) }
         val shareRow=row().apply { gravity=Gravity.CENTER }
-        shareRow.addView(exportButton("PDF"){ sharePdf() },LinearLayout.LayoutParams(dp(160),dp(44)))
-        body.addBlock(shareRow,margin=12)
+        val pdfButton=exportButton("PDF"){sharePdf()}.apply {
+            minHeight=dp(if(compact)36 else 44)
+            minimumHeight=dp(if(compact)36 else 44)
+        }
+        shareRow.addView(pdfButton,LinearLayout.LayoutParams(dp(160),dp(if(compact)36 else 44)))
+        footer.addBlock(shareRow,margin=0)
         val signature=txt("Muhammed Yusuf OLGUN",12f,Color.rgb(190,190,190)).apply { gravity=Gravity.CENTER }
-        body.addBlock(signature,24,0)
+        footer.addBlock(signature,if(compact)20 else 24,0)
+        return footer
     }
     private fun rememberDraft() {
         if(!saving && inputFields.size==3) draft=inputFields.map{it.text.toString()}
@@ -256,8 +265,6 @@ class MainActivity : Activity() {
             override fun onDoubleTap(e:android.view.MotionEvent):Boolean { action();return true }
         })
         override fun onTouch(v:View,event:android.view.MotionEvent):Boolean {
-            if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN)v.parent?.requestDisallowInterceptTouchEvent(true)
-            if(event.actionMasked==android.view.MotionEvent.ACTION_UP || event.actionMasked==android.view.MotionEvent.ACTION_CANCEL)v.parent?.requestDisallowInterceptTouchEvent(false)
             return detector.onTouchEvent(event)
         }
     }
@@ -292,6 +299,7 @@ class MainActivity : Activity() {
         top.addView(button("Kapat"){closeGraph()},LinearLayout.LayoutParams(dp(84),dp(36)))
         root.addBlock(top,36,0)
         root.addView(Plot(filtered().reversed(),true),LinearLayout.LayoutParams(-1,0,1f))
+        root.addBlock(shareFooter(true),margin=2)
         setContentView(root);ViewCompat.requestApplyInsets(root)
         WindowCompat.getInsetsController(window,window.decorView).apply {
             systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -355,44 +363,56 @@ class MainActivity : Activity() {
         val left=metric(75).toFloat();val top=metric(14).toFloat();val right=width-metric(34).toFloat()
         val averageSpace=if(showAverage)metric(26) else 0
         val axisBottom=height-averageSpace
-        val hourStep=(right-left)/24f
         val axisText=metric(10).toFloat()
-        val lanes=if(today) ceil((metric(18)/hourStep.coerceAtLeast(1f)).toDouble()).toInt().coerceIn(1,4) else 1
-        val bottom=axisBottom-metric(if(today) 23+lanes*12 else 30).toFloat()
+        val bottom=axisBottom-metric(30).toFloat()
         if(right<=left || bottom<=top+metric(10))return
         val all=data.flatMap{listOf(it.sys,it.dia,it.pulse)}
         val low=if(all.isEmpty()) 0 else max(0,(all.minOrNull()!!/20)*20-20)
         val high=if(all.isEmpty()) 160 else (all.maxOrNull()!!/20+1)*20
         fun y(v:Int)=bottom-(v-low).toFloat()/(high-low)*(bottom-top)
         val from=data.firstOrNull()?.time ?:0L;val to=data.lastOrNull()?.time ?:0L
-        fun x(i:Int):Float {
-            if(today){
-                val cal=Calendar.getInstance().apply{timeInMillis=data[i].time}
-                val hours=cal.get(Calendar.HOUR_OF_DAY)+cal.get(Calendar.MINUTE)/60f+cal.get(Calendar.SECOND)/3600f
-                return left+(right-left)*hours/24f
-            }
-            return if(to==from) left else left+(right-left)*(data[i].time-from).toDouble().div(to-from).toFloat()
-        }
+        fun xTime(time:Long):Float=if(to==from)(left+right)/2f else left+(right-left)*(time-from).toDouble().div(to-from).toFloat()
+        fun x(i:Int)=xTime(data[i].time)
         paint.textSize=axisText;paint.strokeWidth=1f
         for(i in 0..4){
             val n=low+(high-low)*i/4;val yy=y(n)
             paint.color=Color.LTGRAY;c.drawLine(left,yy,right,yy,paint)
             paint.color=ink;paint.textAlign=Paint.Align.LEFT;c.drawText(n.toString(),right+metric(4),yy+metric(3),paint)
         }
-        if(today){
-            for(hour in 0..24) {
-                val xx=left+hour*hourStep
-                paint.color=Color.rgb(225,230,235);c.drawLine(xx,top,xx,bottom,paint)
-                paint.color=ink;c.drawLine(xx,bottom,xx,bottom+metric(3),paint)
-                paint.textAlign=Paint.Align.CENTER
-                val lane=hour%lanes
-                c.drawText(String.format(Locale.ROOT,"%02d",hour),xx,bottom+metric(14+lane*12),paint)
+        if(data.isNotEmpty()){
+            // Use the actual recorded interval in every period, not a fixed 24-hour domain.
+            val duration=to-from
+            val pattern=when {
+                today && duration<60_000L && duration>0L -> "HH:mm:ss"
+                today -> "HH:mm"
+                duration<60_000L && duration>0L -> "dd.MM HH:mm:ss"
+                else -> "dd.MM HH:mm"
             }
-            paint.textAlign=Paint.Align.CENTER;paint.color=ink
-            c.drawText("Saat (00–24)",(left+right)/2,axisBottom-metric(4).toFloat(),paint)
-        } else if(data.isNotEmpty()) {
-            paint.color=ink;paint.textAlign=Paint.Align.LEFT;c.drawText(shortFmt.format(Date(from)),left,axisBottom-metric(9).toFloat(),paint)
-            if(to!=from){paint.textAlign=Paint.Align.RIGHT;c.drawText(shortFmt.format(Date(to)),right,axisBottom-metric(9).toFloat(),paint)}
+            val fmt=SimpleDateFormat(pattern,Locale("tr","TR"))
+            paint.textSize=axisText;paint.typeface=Typeface.DEFAULT
+            val firstLabel=fmt.format(Date(from));val lastLabel=fmt.format(Date(to))
+            val maxLabelWidth=max(paint.measureText(firstLabel),paint.measureText(lastLabel))
+            val available=right-left
+            // Limit ticks to the space available; endpoints always have separate aligned positions.
+            val fitCount=(available/(maxLabelWidth+metric(10))).toInt().coerceIn(1,5)
+            val maxDistinctIntervals=if(duration<60_000L) (duration/1000L).coerceAtLeast(1L) else (duration/60_000L).coerceAtLeast(1L)
+            val intervals=min(fitCount.toLong(),maxDistinctIntervals).toInt().coerceAtLeast(1)
+            if(to==from){
+                paint.color=ink;paint.textAlign=Paint.Align.CENTER
+                c.drawText(firstLabel,xTime(from),axisBottom-metric(9).toFloat(),paint)
+            }else{
+                val horizontalRoom=available
+                if(2*maxLabelWidth+metric(6)>horizontalRoom)paint.textSize=(axisText*horizontalRoom/(2*maxLabelWidth+metric(6))).coerceAtLeast(metric(7).toFloat())
+                val ticks=if(fitCount<3)1 else (intervals-1).coerceAtLeast(1)
+                for(i in 0..ticks){
+                    val t=from+((to-from).toDouble()*i/ticks).roundToLong()
+                    val xx=xTime(t)
+                    paint.color=Color.rgb(228,232,237);paint.strokeWidth=1f;c.drawLine(xx,top,xx,bottom,paint)
+                    paint.color=ink;c.drawLine(xx,bottom,xx,bottom+metric(3),paint)
+                    paint.textAlign=when(i){0->Paint.Align.LEFT;ticks->Paint.Align.RIGHT;else->Paint.Align.CENTER}
+                    c.drawText(fmt.format(Date(t)),xx,axisBottom-metric(9).toFloat(),paint)
+                }
+            }
         }
         if(data.isEmpty()){
             paint.color=Color.GRAY;paint.textSize=metric(12).toFloat();paint.textAlign=Paint.Align.CENTER
