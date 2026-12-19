@@ -217,19 +217,19 @@ class MainActivity : Activity() {
         graphGroup.addBlock(graphBand,38,0)
         graphGroup.addBlock(Plot(data.reversed(),false),210)
         graphBand.setOnTouchListener(GraphTapListener { openGraph() })
-        root.addBlock(shareFooter(false),margin=4)
+        root.addBlock(shareFooter(),margin=4)
     }
-    private fun shareFooter(compact:Boolean):LinearLayout {
+    private fun shareFooter():LinearLayout {
         val footer=column().apply { setBackgroundColor(Color.WHITE) }
         val shareRow=row().apply { gravity=Gravity.CENTER }
         val pdfButton=exportButton("PDF"){sharePdf()}.apply {
-            minHeight=dp(if(compact)36 else 44)
-            minimumHeight=dp(if(compact)36 else 44)
+            minHeight=dp(44)
+            minimumHeight=dp(44)
         }
-        shareRow.addView(pdfButton,LinearLayout.LayoutParams(dp(160),dp(if(compact)36 else 44)))
+        shareRow.addView(pdfButton,LinearLayout.LayoutParams(dp(160),dp(44)))
         footer.addBlock(shareRow,margin=0)
         val signature=txt("Muhammed Yusuf OLGUN",12f,Color.rgb(190,190,190)).apply { gravity=Gravity.CENTER }
-        footer.addBlock(signature,if(compact)20 else 24,0)
+        footer.addBlock(signature,24,0)
         return footer
     }
     private fun rememberDraft() {
@@ -299,7 +299,6 @@ class MainActivity : Activity() {
         top.addView(button("Kapat"){closeGraph()},LinearLayout.LayoutParams(dp(84),dp(36)))
         root.addBlock(top,36,0)
         root.addView(Plot(filtered().reversed(),true),LinearLayout.LayoutParams(-1,0,1f))
-        root.addBlock(shareFooter(true),margin=2)
         setContentView(root);ViewCompat.requestApplyInsets(root)
         WindowCompat.getInsetsController(window,window.decorView).apply {
             systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -514,8 +513,6 @@ class MainActivity : Activity() {
         }
         fun finish(page:PdfDocument.Page) {
             val c=page.canvas
-            text(c,"Muhammed Yusuf OLGUN",(left+right)/2,796f,10f,Color.DKGRAY,false,Paint.Align.CENTER)
-            text(c,"Kişisel ölçüm kaydı; tıbbi teşhis değildir.",left,814f,9f,Color.DKGRAY)
             text(c,pageNumber.toString(),right,814f,9f,Color.DKGRAY,false,Paint.Align.RIGHT)
             doc.finishPage(page)
         }
