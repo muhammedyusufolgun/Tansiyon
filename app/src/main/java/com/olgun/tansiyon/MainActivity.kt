@@ -7,6 +7,14 @@ import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.pm.ActivityInfo
+import android.animation.ObjectAnimator
+import android.view.inputmethod.InputMethodManager
+import android.content.Context
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.ViewCompat
+import androidx.core.widget.TextViewCompat
 import androidx.core.content.FileProvider
 import java.io.File
 import android.graphics.*
@@ -31,6 +39,10 @@ class MainActivity : Activity() {
     private val pale = Color.rgb(241,245,249)
     private val readings = mutableListOf<Reading>()
     private var period = 0
+    private var fullGraph=false
+    private var saving=false
+    private var draft=listOf("","","")
+    private var inputFields=listOf<EditText>()
     private lateinit var body: LinearLayout
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr","TR"))
     private val shortFmt = SimpleDateFormat("dd.MM HH:mm", Locale("tr","TR"))
@@ -38,16 +50,20 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         period = savedInstanceState?.getInt("period") ?: 0
+        fullGraph=savedInstanceState?.getBoolean("fullGraph") ?: false
+        draft=savedInstanceState?.getStringArrayList("draft")?.toList() ?: listOf("","","")
         val array = runCatching { JSONArray(prefs.getString("data","[]")) }.getOrElse { JSONArray() }
         for (i in 0 until array.length()) runCatching {
             val r = array.getJSONObject(i)
             readings.add(Reading(r.getString("id"),r.getLong("time"),r.getInt("sys"),r.getInt("dia"),r.getInt("pulse")))
         }
-        render()
+        if(fullGraph) renderFullGraph() else render()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("period", period)
+        outState.putBoolean("fullGraph",fullGraph)
+        outState.putStringArrayList("draft",ArrayList(if(saving) listOf("","","") else if(inputFields.size==3) inputFields.map{it.text.toString()} else draft))
     }
     private fun save() {
         val array=JSONArray()
@@ -89,10 +105,12 @@ class MainActivity : Activity() {
             3 -> { cal.add(Calendar.MONTH,-1);cal.timeInMillis }
             else -> Long.MIN_VALUE
         }
-        return readings.filter { it.time>=start }.sortedByDescending { it.time }
+        val end=if(period==1) Calendar.getInstance().apply { timeInMillis=start;add(Calendar.DAY_OF_YEAR,1) }.timeInMillis else Long.MAX_VALUE
+        return readings.filter { it.time>=start && it.time<end }.sortedByDescending { it.time }
     }
     private fun render() {
-        val root=column().apply { setBackgroundColor(Color.WHITE); setPadding(dp(12),dp(8),dp(12),dp(6)) }
+        WindowCompat.getInsetsController(window,window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        val root=column().apply { setBackgroundColor(Color.WHITE); setPadding(dp(12),dp(8),dp(12),dp(6)); isFocusableInTouchMode=true }
         root.setOnApplyWindowInsetsListener { v,i ->
             @Suppress("DEPRECATION")
             v.setPadding(dp(12)+i.systemWindowInsetLeft,dp(8)+i.systemWindowInsetTop,dp(12)+i.systemWindowInsetRight,dp(6)+i.systemWindowInsetBottom)
@@ -110,23 +128,53 @@ class MainActivity : Activity() {
         val last=readings.maxByOrNull { it.time }
         latestGroup.addBlock(txt(last?.let { "Son ölçüm • "+dateFmt.format(Date(it.time)) } ?: "Henüz ölçüm yok",13f,Color.DKGRAY))
         val values=row()
-        listOf(Triple("Büyük",last?.sys,red),Triple("Küçük",last?.dia,blue),Triple("Nabız",last?.pulse,green)).forEach { (name,value,color) ->
-            val card=column().apply { background=bg(pale); setPadding(dp(4),dp(8),dp(4),dp(8)); gravity=Gravity.CENTER }
+        val fields=mutableListOf<EditText>()
+        listOf(Triple("Büyük","mmHg",red),Triple("Küçük","mmHg",blue),Triple("Nabız","atım/dk",green)).forEachIndexed { index,(name,unit,color) ->
+            val card=column().apply { background=bg(pale); setPadding(dp(4),dp(5),dp(4),dp(5)); gravity=Gravity.CENTER }
             card.addView(txt(name,13f).apply { gravity=Gravity.CENTER })
-            card.addView(txt(value?.toString() ?: "—",26f,color,true).apply { gravity=Gravity.CENTER })
-            card.addView(txt(if(name=="Nabız") "atım/dk" else "mmHg",11f).apply { gravity=Gravity.CENTER })
-            values.weight(card)
+            val field=EditText(this).apply {
+                inputType=android.text.InputType.TYPE_CLASS_NUMBER
+                setSingleLine(true);gravity=Gravity.CENTER
+                textSize=24f;setTextColor(color);setTypeface(null,Typeface.BOLD)
+                setPadding(0,0,0,0);background=null
+                hint="—";setHintTextColor(Color.LTGRAY)
+                filters=arrayOf(android.text.InputFilter.LengthFilter(3))
+                setText(draft.getOrElse(index){""});contentDescription=name
+                imeOptions=if(index==2) android.view.inputmethod.EditorInfo.IME_ACTION_DONE else android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+            }
+            card.addView(field,LinearLayout.LayoutParams(-1,dp(46)))
+            card.addView(txt(unit,11f).apply { gravity=Gravity.CENTER })
+            fields.add(field);values.weight(card)
+        }
+        inputFields=fields
+        for(i in 0..1) fields[i].setOnEditorActionListener { _,action,_ ->
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_NEXT){fields[i+1].requestFocus();true}else false
         }
         latestGroup.addBlock(values)
-        latestGroup.addBlock(button("+ Ölçüm Ekle",true){ edit(null) }.apply { backgroundTintList=null; background=bg(red) })
+        val addButton=button("+ Ölçüm Ekle",true){}.apply { backgroundTintList=null; background=bg(red) }
+        addButton.setOnClickListener { saveInline(addButton) }
+        fields[2].setOnEditorActionListener { _,action,_ ->
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){saveInline(addButton);true}else false
+        }
+        latestGroup.addBlock(addButton)
         val tableGroup=framedGroup()
         body.addBlock(tableGroup,margin=8)
         val choices=Spinner(this)
-        choices.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Tümü","Bugün","Son 7 gün","Son 1 ay"))
+        choices.adapter=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,listOf("Tümü","Bugün","Son 7 gün","Son 1 ay")) {
+            override fun getView(position:Int,convertView:View?,parent:ViewGroup):View {
+                return (super.getView(position,convertView,parent) as TextView).apply {
+                    setSingleLine(true);textSize=12f;gravity=Gravity.END or Gravity.CENTER_VERTICAL
+                    setPadding(0,0,0,0)
+                }
+            }
+            override fun getDropDownView(position:Int,convertView:View?,parent:ViewGroup):View {
+                return (super.getDropDownView(position,convertView,parent) as TextView).apply { setSingleLine(true) }
+            }
+        }.apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         choices.setSelection(period)
         choices.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
-            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { if(period!=position){ period=position; render() } }
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { if(period!=position){ rememberDraft(); period=position; render() } }
         }
         val data=filtered()
         tableGroup.addBlock(txt("Ölçüm Tablosu",16f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(187,222,251),4) },38)
@@ -154,27 +202,105 @@ class MainActivity : Activity() {
         }
         tableGroup.addBlock(averages,38,1)
         val tableFooter=row()
-        val editHint=txt("Düzenlemek veya silmek için ölçüme dokunun.",12f,Color.DKGRAY).apply {
-            gravity=Gravity.START or Gravity.CENTER_VERTICAL
+        val editHint=txt("Düzenlemek veya silmek için dokunun",12f,Color.DKGRAY).apply {
+            gravity=Gravity.START or Gravity.CENTER_VERTICAL;setSingleLine(true)
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this,8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP)
         }
         tableFooter.addView(editHint,LinearLayout.LayoutParams(0,-1,1f).apply { marginEnd=dp(4) })
         choices.gravity=Gravity.END or Gravity.CENTER_VERTICAL
-        tableFooter.addView(choices,LinearLayout.LayoutParams(dp(112),-1))
-        tableGroup.addBlock(tableFooter,48,2)
+        tableFooter.addView(choices,LinearLayout.LayoutParams(dp(104),-1))
+        tableGroup.setPadding(dp(7),dp(4),dp(7),dp(1))
+        tableGroup.addBlock(tableFooter,36,0)
         val graphGroup=framedGroup()
         body.addBlock(graphGroup,margin=12)
         val graphBand=txt("Ölçüm Grafiği",16f,ink,true).apply { gravity=Gravity.CENTER; background=bg(Color.rgb(187,222,251),4) }
         graphGroup.addBlock(graphBand,38,0)
-        graphGroup.addBlock(Plot(data.reversed()),210)
+        graphGroup.addBlock(Plot(data.reversed(),false),210)
+        graphBand.setOnTouchListener(GraphTapListener { openGraph() })
         val shareRow=row().apply { gravity=Gravity.CENTER }
         shareRow.addView(exportButton("PDF"){ sharePdf() },LinearLayout.LayoutParams(dp(160),dp(44)))
         body.addBlock(shareRow,margin=12)
         val signature=txt("Muhammed Yusuf OLGUN",12f,Color.rgb(190,190,190)).apply { gravity=Gravity.CENTER }
         body.addBlock(signature,24,0)
     }
+    private fun rememberDraft() {
+        if(!saving && inputFields.size==3) draft=inputFields.map{it.text.toString()}
+    }
+    private fun saveInline(addButton:Button) {
+        if(saving || inputFields.size!=3)return
+        val f=inputFields
+        val numbers=f.map{it.text.toString().toIntOrNull()}
+        for(i in 0..2) {
+            val n=numbers[i]
+            if(n==null || n !in 1..999){f[i].error="1–999 arasında değer girin";f[i].requestFocus();return}
+        }
+        val sys=numbers[0]!!;val dia=numbers[1]!!;val pulse=numbers[2]!!
+        if(sys<=dia){f[0].error="Büyük tansiyon küçük tansiyondan büyük olmalı";return}
+        saving=true;draft=listOf("","","")
+        readings.add(Reading(UUID.randomUUID().toString(),System.currentTimeMillis(),sys,dia,pulse))
+        save()
+        addButton.isEnabled=false
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(addButton.windowToken,0)
+        f.forEach { v ->
+            v.isEnabled=false
+            ObjectAnimator.ofFloat(v,"alpha",1f,0.25f,1f,0.25f,1f).apply { duration=1000;start() }
+        }
+        addButton.postDelayed({
+            saving=false;draft=listOf("","","")
+            if(!isFinishing && !isDestroyed && !fullGraph) render()
+        },1000)
+    }
+    private inner class GraphTapListener(private val action:()->Unit):View.OnTouchListener {
+        private val detector=GestureDetector(this@MainActivity,object:GestureDetector.SimpleOnGestureListener(){
+            override fun onDown(e:android.view.MotionEvent)=true
+            override fun onDoubleTap(e:android.view.MotionEvent):Boolean { action();return true }
+        })
+        override fun onTouch(v:View,event:android.view.MotionEvent):Boolean {
+            if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN)v.parent?.requestDisallowInterceptTouchEvent(true)
+            if(event.actionMasked==android.view.MotionEvent.ACTION_UP || event.actionMasked==android.view.MotionEvent.ACTION_CANCEL)v.parent?.requestDisallowInterceptTouchEvent(false)
+            return detector.onTouchEvent(event)
+        }
+    }
+    private fun openGraph() {
+        if(saving || fullGraph)return
+        rememberDraft();fullGraph=true
+        requestedOrientation=ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        renderFullGraph()
+    }
+    private fun closeGraph() {
+        fullGraph=false
+        requestedOrientation=ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        render()
+    }
+    @Deprecated("Back compatibility")
+    override fun onBackPressed() {
+        if(fullGraph) closeGraph() else super.onBackPressed()
+    }
+    private fun renderFullGraph() {
+        if(requestedOrientation!=ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)requestedOrientation=ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val root=column().apply { setBackgroundColor(Color.WHITE) }
+        val dm=resources.displayMetrics
+        val marginX=(dm.xdpi/5.08f).roundToInt().coerceIn(dp(12),dp(28))
+        val marginY=(dm.ydpi/5.08f).roundToInt().coerceIn(dp(12),dp(28))
+        root.setPadding(marginX,marginY,marginX,marginY)
+        ViewCompat.setOnApplyWindowInsetsListener(root){v,insets->
+            val safe=insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(max(marginX,safe.left),max(marginY,safe.top),max(marginX,safe.right),max(marginY,safe.bottom));insets
+        }
+        val top=row()
+        top.addView(txt("Ölçüm Grafiği",18f,ink,true),LinearLayout.LayoutParams(0,dp(36),1f))
+        top.addView(button("Kapat"){closeGraph()},LinearLayout.LayoutParams(dp(84),dp(36)))
+        root.addBlock(top,36,0)
+        root.addView(Plot(filtered().reversed(),true),LinearLayout.LayoutParams(-1,0,1f))
+        setContentView(root);ViewCompat.requestApplyInsets(root)
+        WindowCompat.getInsetsController(window,window.decorView).apply {
+            systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
     private fun remove(r:Reading) {
         AlertDialog.Builder(this).setTitle("Ölçümü sil?").setMessage(dateFmt.format(Date(r.time))+" kaydı kalıcı olarak silinecek.")
-            .setNegativeButton("Vazgeç",null).setPositiveButton("Sil"){_,_->readings.removeAll{it.id==r.id}; save();render()}.show()
+            .setNegativeButton("Vazgeç",null).setPositiveButton("Sil"){_,_->rememberDraft();readings.removeAll{it.id==r.id}; save();render()}.show()
     }
     private fun edit(r:Reading?) {
         val form=column().apply { setPadding(dp(20),dp(8),dp(20),0) }
@@ -209,35 +335,71 @@ class MainActivity : Activity() {
             if(s<=d){sys.error="Büyük tansiyon küçük tansiyondan büyük olmalı";return@setOnClickListener}
             if(r!=null) readings.removeAll{it.id==r.id}
             readings.add(Reading(r?.id ?: UUID.randomUUID().toString(),cal.timeInMillis,s,d,p))
-            save();dialog.dismiss();render()
+            save();rememberDraft();dialog.dismiss();render()
         }
     }
-    inner class Plot(private val data:List<Reading>):View(this) {
+    inner class Plot(private val data:List<Reading>,private val expanded:Boolean):View(this) {
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        init {
+            contentDescription="Ölçüm Grafiği. Yatay görünümü açmak veya kapatmak için çift dokunun."
+            setOnTouchListener(GraphTapListener { if(expanded) closeGraph() else openGraph() })
+        }
         override fun onDraw(c:Canvas) {
             super.onDraw(c)
-            drawPlot(c,data,width,height,paint,::dp)
+            drawPlot(c,data,width,height,paint,period==1,expanded,::dp)
         }
     }
-    private fun drawPlot(c:Canvas,data:List<Reading>,width:Int,height:Int,paint:Paint,metric:(Int)->Int) {
+    private fun drawPlot(c:Canvas,data:List<Reading>,width:Int,height:Int,paint:Paint,today:Boolean,showAverage:Boolean,metric:(Int)->Int) {
         paint.typeface=Typeface.DEFAULT
-        if(data.isEmpty()){paint.color=Color.GRAY;paint.textSize=metric(14).toFloat();paint.textAlign=Paint.Align.CENTER;c.drawText("Grafik için ölçüm ekleyin",width/2f,height/2f,paint);return}
-        val left=metric(75).toFloat();val top=metric(14).toFloat();val right=width-metric(34).toFloat();val bottom=height-metric(30).toFloat()
-        if(right<=left || bottom<=top) return
+        paint.style=Paint.Style.FILL
+        val left=metric(75).toFloat();val top=metric(14).toFloat();val right=width-metric(34).toFloat()
+        val averageSpace=if(showAverage)metric(26) else 0
+        val axisBottom=height-averageSpace
+        val hourStep=(right-left)/24f
+        val axisText=metric(10).toFloat()
+        val lanes=if(today) ceil((metric(18)/hourStep.coerceAtLeast(1f)).toDouble()).toInt().coerceIn(1,4) else 1
+        val bottom=axisBottom-metric(if(today) 23+lanes*12 else 30).toFloat()
+        if(right<=left || bottom<=top+metric(10))return
         val all=data.flatMap{listOf(it.sys,it.dia,it.pulse)}
-        val low=max(0, (all.minOrNull()!!/20)*20-20);val high=(all.maxOrNull()!!/20+1)*20
+        val low=if(all.isEmpty()) 0 else max(0,(all.minOrNull()!!/20)*20-20)
+        val high=if(all.isEmpty()) 160 else (all.maxOrNull()!!/20+1)*20
         fun y(v:Int)=bottom-(v-low).toFloat()/(high-low)*(bottom-top)
-        val from=data.first().time; val to=data.last().time
-        fun x(i:Int)=if(to==from)left else left+(right-left)*(data[i].time-from).toDouble().div(to-from).toFloat()
-        paint.textSize=metric(10).toFloat();paint.strokeWidth=1f
-        for(i in 0..4) {
+        val from=data.firstOrNull()?.time ?:0L;val to=data.lastOrNull()?.time ?:0L
+        fun x(i:Int):Float {
+            if(today){
+                val cal=Calendar.getInstance().apply{timeInMillis=data[i].time}
+                val hours=cal.get(Calendar.HOUR_OF_DAY)+cal.get(Calendar.MINUTE)/60f+cal.get(Calendar.SECOND)/3600f
+                return left+(right-left)*hours/24f
+            }
+            return if(to==from) left else left+(right-left)*(data[i].time-from).toDouble().div(to-from).toFloat()
+        }
+        paint.textSize=axisText;paint.strokeWidth=1f
+        for(i in 0..4){
             val n=low+(high-low)*i/4;val yy=y(n)
             paint.color=Color.LTGRAY;c.drawLine(left,yy,right,yy,paint)
             paint.color=ink;paint.textAlign=Paint.Align.LEFT;c.drawText(n.toString(),right+metric(4),yy+metric(3),paint)
         }
+        if(today){
+            for(hour in 0..24) {
+                val xx=left+hour*hourStep
+                paint.color=Color.rgb(225,230,235);c.drawLine(xx,top,xx,bottom,paint)
+                paint.color=ink;c.drawLine(xx,bottom,xx,bottom+metric(3),paint)
+                paint.textAlign=Paint.Align.CENTER
+                val lane=hour%lanes
+                c.drawText(String.format(Locale.ROOT,"%02d",hour),xx,bottom+metric(14+lane*12),paint)
+            }
+            paint.textAlign=Paint.Align.CENTER;paint.color=ink
+            c.drawText("Saat (00–24)",(left+right)/2,axisBottom-metric(4).toFloat(),paint)
+        } else if(data.isNotEmpty()) {
+            paint.color=ink;paint.textAlign=Paint.Align.LEFT;c.drawText(shortFmt.format(Date(from)),left,axisBottom-metric(9).toFloat(),paint)
+            if(to!=from){paint.textAlign=Paint.Align.RIGHT;c.drawText(shortFmt.format(Date(to)),right,axisBottom-metric(9).toFloat(),paint)}
+        }
+        if(data.isEmpty()){
+            paint.color=Color.GRAY;paint.textSize=metric(12).toFloat();paint.textAlign=Paint.Align.CENTER
+            c.drawText("Grafik için ölçüm ekleyin",(left+right)/2,(top+bottom)/2,paint);return
+        }
         val series=listOf(Triple("Büyük",data.map{it.sys},red),Triple("Küçük",data.map{it.dia},blue),Triple("Nabız",data.map{it.pulse},green))
-        // Direct labels at each series' first point; resolve collisions while retaining a short colored leader.
-        val order=series.indices.sortedBy { y(series[it].second.first()) }
+        val order=series.indices.sortedBy{y(series[it].second.first())}
         val labelY=FloatArray(series.size)
         val gap=metric(17).toFloat()
         order.forEachIndexed { rank,index ->
@@ -246,21 +408,26 @@ class MainActivity : Activity() {
         }
         if(labelY[order.last()]>bottom){
             labelY[order.last()]=bottom
-            for(rank in order.size-2 downTo 0) labelY[order[rank]]=min(labelY[order[rank]],labelY[order[rank+1]]-gap)
+            for(rank in order.size-2 downTo 0)labelY[order[rank]]=min(labelY[order[rank]],labelY[order[rank+1]]-gap)
         }
         series.forEachIndexed { index,(name,points,color)->
             paint.color=color;paint.strokeWidth=metric(2).toFloat()
-            points.forEachIndexed { i,v ->if(i>0)c.drawLine(x(i-1),y(points[i-1]),x(i),y(v),paint);c.drawCircle(x(i),y(v),metric(3).toFloat(),paint) }
+            points.forEachIndexed { i,v->if(i>0)c.drawLine(x(i-1),y(points[i-1]),x(i),y(v),paint);c.drawCircle(x(i),y(v),metric(3).toFloat(),paint) }
             paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=metric(12).toFloat();paint.textAlign=Paint.Align.LEFT
-            val ly=labelY[index]
-            val textX=metric(3).toFloat()
+            val ly=labelY[index];val textX=metric(3).toFloat()
             c.drawText(name,textX,ly-(paint.ascent()+paint.descent())/2f,paint)
             val leaderX=min(left-metric(7),textX+paint.measureText(name)+metric(5))
             c.drawLine(leaderX,ly,left-metric(5),ly,paint)
             c.drawLine(left-metric(5),ly,left,y(points.first()),paint)
         }
-        paint.typeface=Typeface.DEFAULT;paint.color=ink;paint.textSize=metric(10).toFloat();paint.textAlign=Paint.Align.LEFT;c.drawText(shortFmt.format(Date(from)),left,height-metric(9).toFloat(),paint)
-        if(to!=from){paint.textAlign=Paint.Align.RIGHT;c.drawText(shortFmt.format(Date(to)),right,height-metric(9).toFloat(),paint)}
+        if(showAverage) {
+            paint.style=Paint.Style.FILL;paint.color=Color.rgb(226,232,240)
+            c.drawRect(0f,axisBottom.toFloat(),width.toFloat(),height.toFloat(),paint)
+            paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=metric(11).toFloat();paint.textAlign=Paint.Align.CENTER
+            val values=listOf("Ortalama")+series.map{(name,points,_)->name+" "+String.format(Locale("tr","TR"),"%.1f",points.average())}
+            val colors=listOf(ink,red,blue,green)
+            values.forEachIndexed { i,v->paint.color=colors[i];c.drawText(v,width*(i+0.5f)/4f,axisBottom+averageSpace/2f-(paint.ascent()+paint.descent())/2f,paint) }
+        }
     }
     private fun sharePdf() {
         val rows=filtered()
@@ -273,13 +440,14 @@ class MainActivity : Activity() {
             val expiry=System.currentTimeMillis()-24L*60*60*1000
             folder.listFiles()?.filter { it.lastModified()<expiry }?.forEach { it.deleteRecursively() }
             val session=File(folder,UUID.randomUUID().toString()).apply { mkdirs() }
-            val file=File(session,"Tansiyon-Takip.pdf")
+            val fileName=dateFmt.format(Date())+" Tansiyon Takip.pdf"
+            val file=File(session,fileName)
             file.outputStream().use { pdf(it,rows) }
             val uri=FileProvider.getUriForFile(this,packageName+".files",file)
             fun shareIntent(target:String?=null)=Intent(Intent.ACTION_SEND).apply {
                 type="application/pdf"
                 putExtra(Intent.EXTRA_STREAM,uri)
-                clipData=ClipData.newRawUri("Tansiyon-Takip.pdf",uri)
+                clipData=ClipData.newRawUri(fileName,uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if(target!=null) setPackage(target)
             }
@@ -337,7 +505,7 @@ class MainActivity : Activity() {
             c.drawRect(left,top,right,top+chartHeight,paint);paint.style=Paint.Style.FILL
             c.save()
             c.translate(left+6f,top+35f)
-            drawPlot(c,data.sortedBy{it.time},(right-left-12f).toInt(),218,Paint(Paint.ANTI_ALIAS_FLAG)){it}
+            drawPlot(c,data.sortedBy{it.time},(right-left-12f).toInt(),218,Paint(Paint.ANTI_ALIAS_FLAG),period==1,true){it}
             c.restore()
         }
         val col=floatArrayOf(44f,278f,389f,504f)
