@@ -117,6 +117,7 @@ class MainActivity : Activity() {
             i
         }
         val header=txt("Tansiyon Takip",22f,Color.WHITE,true).apply { gravity=Gravity.CENTER; background=bg(Color.BLACK) }
+        attachResetGesture(header)
         root.addBlock(header,52,0)
         val scroll=ScrollView(this).apply { isFillViewport=false }
         body=column().apply { setPadding(0,dp(6),0,dp(8)) }
@@ -218,6 +219,79 @@ class MainActivity : Activity() {
         graphGroup.addBlock(Plot(data.reversed(),false),210)
         graphBand.setOnTouchListener(GraphTapListener { openGraph() })
         root.addBlock(shareFooter(),margin=4)
+    }
+    @Suppress("ClickableViewAccessibility")
+    private fun attachResetGesture(header:TextView) {
+        var downX=0f
+        var downY=0f
+        var holding=false
+        val reset=Runnable {
+            if(holding && header.isAttachedToWindow && header.hasWindowFocus() && !isFinishing && !isDestroyed && !saving) {
+                holding=false
+                header.isPressed=false
+                header.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                confirmReset(1)
+            }
+        }
+        fun cancelHold() {
+            holding=false
+            header.isPressed=false
+            header.removeCallbacks(reset)
+        }
+        header.isClickable=true
+        header.setOnTouchListener { _,event ->
+            when(event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancelHold()
+                    if(!saving) {
+                        downX=event.x;downY=event.y
+                        holding=true;header.isPressed=true
+                        header.postDelayed(reset,3000L)
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val tolerance=dp(18)
+                    if(abs(event.x-downX)>tolerance || abs(event.y-downY)>tolerance ||
+                        event.x<0 || event.y<0 || event.x>=header.width || event.y>=header.height)cancelHold()
+                }
+                MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN -> cancelHold()
+            }
+            true
+        }
+        header.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) {}
+            override fun onViewDetachedFromWindow(v:View) { cancelHold() }
+        })
+    }
+    private fun confirmReset(step:Int) {
+        if(isFinishing || isDestroyed || saving)return
+        val message=when(step) {
+            1 -> "Kayıtlı bütün ölçümler ("+readings.size+" kayıt) silinsin mi? Bu işlem tüm dönemleri kapsar."
+            2 -> "Ölçüm geçmişi, ortalamalar ve grafikler sıfırlanacak. Devam etmek istiyor musunuz?"
+            else -> "Son onay: Bütün kayıtlar kalıcı olarak silinecek ve geri getirilemeyecek."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Tüm ölçümleri sil • "+step+"/3")
+            .setMessage(message)
+            .setNegativeButton("Vazgeç",null)
+            .setPositiveButton(if(step<3)"Devam" else "Tümünü Sil"){_,_->
+                if(step<3)confirmReset(step+1) else resetAll()
+            }.show()
+    }
+    private fun resetAll() {
+        if(saving)return
+        // Persist the deletion before updating the UI, so old measurements cannot reappear on restart.
+        if(!prefs.edit().remove("data").commit()) {
+            Toast.makeText(this,"Kayıtlar silinemedi. Tekrar deneyin.",Toast.LENGTH_LONG).show()
+            return
+        }
+        readings.clear()
+        draft=listOf("","","")
+        period=0
+        fullGraph=false
+        runCatching { File(cacheDir,"pdf_reports").deleteRecursively() }
+        render()
+        Toast.makeText(this,"Tüm ölçümler silindi.",Toast.LENGTH_SHORT).show()
     }
     private fun shareFooter():LinearLayout {
         val footer=column().apply { setBackgroundColor(Color.WHITE) }
